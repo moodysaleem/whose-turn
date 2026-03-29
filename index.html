@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Whose Turn? 🚗🍕🧼</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Fredoka', sans-serif; background: linear-gradient(135deg, #f6f8fd 0%, #f1f5f9 100%); min-height: 100vh; }
+        .pop-animation { transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
+        .pop-animation:active { transform: scale(0.92); }
+    </style>
+</head>
+<body class="p-4 md:p-8 flex flex-col items-center">
+
+    <div class="max-w-md w-full">
+        <header class="text-center mb-8 mt-4">
+            <h1 class="text-5xl font-bold text-indigo-600 mb-2 drop-shadow-sm">Whose Turn?</h1>
+            <p class="text-gray-500 font-semibold" id="familyLabel">Loading your family...</p>
+        </header>
+
+        <div class="bg-white rounded-3xl p-6 shadow-xl mb-6 border-4 border-indigo-50">
+            <h2 class="text-xl font-bold text-gray-700 mb-4">👥 The Roster</h2>
+            <div class="flex gap-2 mb-4">
+                <input type="text" id="newName" placeholder="Add family member..." class="flex-1 px-4 py-2 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-indigo-400 font-medium bg-gray-50">
+                <button onclick="addPlayer()" class="bg-indigo-500 text-white px-6 py-2 rounded-xl font-bold pop-animation hover:bg-indigo-600 shadow-md">Add</button>
+            </div>
+            <div id="playerList" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div class="space-y-6" id="categoriesContainer"></div>
+        
+        <div class="mt-8 text-center">
+            <button onclick="resetApp()" class="text-gray-400 text-sm font-semibold hover:text-red-500 transition-colors">Reset All Queues</button>
+        </div>
+    </div>
+
+    <script>
+        const CATEGORIES = [
+            { id: 'shotgun', name: 'Shotgun', emoji: '🚗', color: 'from-blue-400 to-blue-600', text: 'Who rides in the front seat?' },
+            { id: 'pizza', name: 'Last Slice', emoji: '🍕', color: 'from-orange-400 to-red-500', text: 'Official rights to the leftovers.' },
+            { id: 'dishes', name: 'Dishes Duty', emoji: '🧼', color: 'from-teal-400 to-emerald-500', text: 'Who is up next for cleanup?' },
+            { id: 'movie', name: 'Movie Pick', emoji: '🍿', color: 'from-purple-400 to-purple-600', text: 'Who chooses what we watch?' }
+        ];
+
+        let state = { players: [], queues: { shotgun: [], pizza: [], dishes: [], movie: [] } };
+        
+        // Your specific Cloudflare Worker URL is connected here!
+        const WORKER_URL = "https://whose-turn-backend.moodysaleem.workers.dev"; 
+        
+        // Ask for a family code on first load to sync devices together
+        let familyCode = localStorage.getItem('familyCode');
+        if (!familyCode) {
+            familyCode = prompt("Create a unique Family Code (e.g., TheSmiths2026):", "MyFamily");
+            if (familyCode) {
+                localStorage.setItem('familyCode', familyCode);
+            } else {
+                familyCode = "DefaultFamily"; // Fallback if they click cancel
+            }
+        }
+        document.getElementById('familyLabel').innerText = `Group Code: ${familyCode}`;
+
+        // Sync Data from Cloudflare
+        async function syncState() {
+            try {
+                const res = await fetch(`${WORKER_URL}?group=${familyCode}`);
+                if (res.ok) {
+                    state = await res.json();
+                    render();
+                }
+            } catch (e) { console.error("Sync failed", e); }
+        }
+
+        // Send Actions to Cloudflare
+        async function sendAction(action, payload = {}) {
+             try {
+                const res = await fetch(`${WORKER_URL}?group=${familyCode}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action, ...payload })
+                });
+                if (res.ok) {
+                    state = await res.json();
+                    render();
+                }
+             } catch (e) { console.error("Action failed", e); }
+        }
+
+        function addPlayer() {
+            const input = document.getElementById('newName');
+            if (input.value.trim()) {
+                sendAction('addPlayer', { name: input.value.trim() });
+                input.value = '';
+            }
+        }
+        function removePlayer(name) { sendAction('removePlayer', { name }); }
+        function logTurn(categoryId) { sendAction('logTurn', { category: categoryId }); }
+        function resetApp() { if(confirm('Clear all queues?')) sendAction('reset'); }
+
+        function render() {
+            const playerList = document.getElementById('playerList');
+            if (state.players.length === 0) {
+                playerList.innerHTML = `<span class="text-sm text-gray-400 italic">No players added yet.</span>`;
+            } else {
+                playerList.innerHTML = state.players.map(p => 
+                    `<span class="bg-gray-100 text-gray-700 px-3 py-1 rounded-full text-sm font-semibold flex items-center gap-2 border border-gray-200">
+                        ${p} <button onclick="removePlayer('${p}')" class="text-red-400 hover:text-red-600 font-bold">&times;</button>
+                    </span>`
+                ).join('');
+            }
+
+            const container = document.getElementById('categoriesContainer');
+            if (state.players.length === 0) {
+                container.innerHTML = `<div class="text-center p-8 bg-white rounded-3xl border-2 border-dashed border-gray-300 text-gray-400">Add some people above to start!</div>`;
+                return;
+            }
+
+            container.innerHTML = CATEGORIES.map(cat => {
+                const queue = state.queues[cat.id] || [];
+                const currentTurn = queue.length > 0 ? queue[0] : 'Nobody';
+                const upNext = queue.length > 1 ? queue[1] : (queue.length === 1 ? 'Nobody else' : 'Nobody');
+                const restOfLine = queue.length > 2 ? `<div class="mt-3 text-xs opacity-75">Then: ${queue.slice(2).join(' → ')}</div>` : '';
+
+                return `
+                <div class="bg-gradient-to-br ${cat.color} rounded-3xl p-6 shadow-lg text-white relative overflow-hidden">
+                    <div class="absolute -right-2 -top-2 text-8xl opacity-20 pointer-events-none">${cat.emoji}</div>
+                    <div class="relative z-10">
+                        <h3 class="text-2xl font-bold mb-1">${cat.name}</h3>
+                        <p class="text-white/80 text-sm mb-5">${cat.text}</p>
+                        
+                        <div class="bg-white/20 rounded-2xl p-4 mb-4 backdrop-blur-sm border border-white/30">
+                            <span class="block text-sm font-bold text-white/80 uppercase tracking-wider mb-2">It is currently:</span>
+                            <span class="text-4xl font-bold text-white block mb-3 drop-shadow-md">${currentTurn}'s Turn</span>
+                            <div class="border-t border-white/20 pt-3">
+                                <span class="text-xs font-bold text-white/70 uppercase">Up Next:</span>
+                                <span class="text-lg font-semibold ml-1">${upNext}</span>
+                                ${restOfLine}
+                            </div>
+                        </div>
+
+                        <button onclick="logTurn('${cat.id}')" 
+                                class="w-full bg-white text-gray-900 py-4 rounded-xl font-bold text-lg pop-animation shadow-lg hover:bg-gray-50">
+                            ${currentTurn} just went! 👉
+                        </button>
+                    </div>
+                </div>`;
+            }).join('');
+        }
+
+        // Check for updates every 3 seconds so multiple devices stay in sync
+        setInterval(syncState, 3000);
+        syncState();
+    </script>
+</body>
+</html>
